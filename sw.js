@@ -1,7 +1,7 @@
 /* دفتر الكتابة — يشتغل أوفلاين بعد أول فتح.
    الصفحة نفسها بتتجاب من الشبكة لو النت موجود (عشان أي تحديث يوصلك)،
    ولو مفيش نت بتتفتح من الكاش. */
-const CACHE = 'dafetr-el-ketaba-v2';
+const CACHE = 'dafetr-el-ketaba-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -36,7 +36,7 @@ self.addEventListener('fetch', (event) => {
 
   if (isPage) {
     event.respondWith(
-      fetch(req).then((res) => {
+      fetch(req, { cache: 'no-store' }).then((res) => {
         if (res && res.ok) {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put('./index.html', copy));
