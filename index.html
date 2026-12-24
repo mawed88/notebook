@@ -222,6 +222,23 @@ body.barhidden #showBar{display:inline-flex}
 .pggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:6px;overflow-y:auto;padding:2px}
 .pggrid button{padding:11px 4px;justify-content:center;font-size:13.5px;font-variant-numeric:tabular-nums}
 .pggrid button.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+
+/* ---- PDF export ---- */
+.pdfprog{position:fixed;inset:0;z-index:85;display:none;align-items:center;justify-content:center;background:rgba(17,24,39,.32)}
+.pdfprog.show{display:flex}
+.pdfprog .box{background:#fff;border-radius:16px;padding:18px 22px 16px;box-shadow:var(--shadow);min-width:230px;max-width:78vw;direction:rtl}
+.pdfprog .txt{font-size:14px;color:var(--ink);margin-bottom:10px;text-align:center}
+.pdfprog .bar{height:7px;background:#eceae4;border-radius:4px;overflow:hidden}
+.pdfprog .bar i{display:block;height:100%;width:0;background:var(--accent);border-radius:4px;transition:width .18s ease}
+.pdfdone{
+  position:fixed;left:50%;transform:translateX(-50%);bottom:78px;z-index:86;display:none;
+  align-items:center;gap:7px;background:#fff;border:1px solid var(--line);border-radius:14px;
+  box-shadow:var(--shadow);padding:8px 10px;direction:rtl;
+}
+.pdfdone.show{display:flex}
+.pdfdone b{font-size:13px;white-space:nowrap}
+.pdfdone button{padding:8px 11px;font-size:13px}
+@media (max-width:520px){#palmTxt{display:none}}
 @media print{
   @page{size:A4;margin:0}
   @page portraitPage{size:A4 portrait;margin:0}
@@ -230,7 +247,7 @@ body.barhidden #showBar{display:inline-flex}
   .app{display:block!important;height:auto!important}
   .main{display:block!important;height:auto!important;min-height:0!important}
   .bar,.bottom,.panel,.zoomctl,.quick,.modal,.notice,.hint,#showBar,#toast,#handHint,
-  .pagejump,.pgpop,.pgsep{display:none!important}
+  .pagejump,.pgpop,.pgsep,.pdfprog,.pdfdone{display:none!important}
   #stage{position:static!important;overflow:visible!important;height:auto!important;padding:0!important}
   #pages{position:static!important;transform:none!important;width:794px!important;height:auto!important;margin:0!important}
   .psheet{position:absolute!important;transform-origin:0 0!important}
@@ -267,7 +284,8 @@ body.barhidden #showBar{display:inline-flex}
     <div class="grow"></div>
     <button id="palm" class="on" title="لمس الكف ما يكتبش وإنت بتستخدم القلم"><svg viewBox="0 0 16 16"><path d="M5.5 9V4.5a1 1 0 012 0V8"/><path d="M7.5 8V3.8a1 1 0 012 0V8"/><path d="M9.5 8V5a1 1 0 012 0v4.5a3.5 3.5 0 01-3.5 3.5H7a3 3 0 01-2.6-1.5L2.8 8.9a1 1 0 011.7-1L5.5 9"/></svg><span id="palmTxt">قفل الكف: مفعّل</span></button>
     <button id="fs" class="icon" title="ملء الشاشة"><svg viewBox="0 0 16 16"><path d="M3 6V3h3M13 6V3h-3M3 10v3h3M13 10v3h-3"/></svg></button>
-    <button id="pdf" class="primary" title="حفظ كملف PDF"><svg viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/><path d="M6 9.5h4M6 11.5h3"/></svg>حفظ PDF</button>
+    <button id="dl" class="primary" title="يعمل ملف PDF ويفتحه — من غير نافذة الطباعة"><svg viewBox="0 0 16 16"><path d="M8 2.5v7"/><path d="M5 7.2l3 3 3-3"/><path d="M3 12.5h10"/></svg>تحميل PDF</button>
+    <button id="pdf" title="فتح نافذة الطباعة — ممكن تكون مقفولة على أجهزة المدرسة"><svg viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/><path d="M6 9.5h4M6 11.5h3"/></svg>طباعة</button>
     <button id="hideBar" class="icon" title="إخفاء الشريط العلوي — الصفحة تاخد الشاشة كلها"><svg viewBox="0 0 16 16"><path d="M3 10l5-5 5 5"/></svg></button>
   </header>
 
@@ -417,6 +435,8 @@ body.barhidden #showBar{display:inline-flex}
   </div>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="pdfprog" class="pdfprog"><div class="box"><div class="txt" id="pdfprogTxt">جاري تجهيز الـ PDF…</div><div class="bar"><i id="pdfprogBar"></i></div></div></div>
+<div id="pdfdone" class="pdfdone"><b>الملف جاهز</b><button id="pdfOpen">افتح</button><button id="pdfSave">نزّل</button><button id="pdfDoneX" class="icon" title="إغلاق">✕</button></div>
 <script>
 (function () {
   'use strict';
@@ -1535,6 +1555,320 @@ body.barhidden #showBar{display:inline-flex}
     }, 2500);
   }
 
+  /* ---------- PDF export: real .pdf file, no print dialog ---------- */
+  var A4PT = { w: 595.276, h: 841.89 };
+  var pdfBusy = false, pdfUrl = '', pdfName = '';
+
+  function nextTick() {
+    return new Promise(function (res) { requestAnimationFrame(function () { setTimeout(res, 0); }); });
+  }
+  function canvasToJpeg(cv, q) {
+    return new Promise(function (res) {
+      if (cv.toBlob) { cv.toBlob(function (b) { res(b); }, 'image/jpeg', q); return; }
+      var d = cv.toDataURL('image/jpeg', q);
+      var bin = atob(d.split(',')[1]);
+      var u8 = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      res(new Blob([u8], { type: 'image/jpeg' }));
+    });
+  }
+  function blobBytes(b) {
+    return new Promise(function (res, rej) {
+      var fr = new FileReader();
+      fr.onload = function () { res(new Uint8Array(fr.result)); };
+      fr.onerror = function () { rej(new Error('read')); };
+      fr.readAsArrayBuffer(b);
+    });
+  }
+  function wrapForCanvas(x, text, maxW) {
+    var out = [], paras = String(text).split('\n');
+    for (var pi = 0; pi < paras.length; pi++) {
+      var para = paras[pi];
+      if (!para) { out.push(''); continue; }
+      var words = para.split(' '), line = '';
+      for (var wi = 0; wi < words.length; wi++) {
+        var w = words[wi], test = line ? line + ' ' + w : w;
+        if (!line || x.measureText(test).width <= maxW) {
+          if (!line && x.measureText(w).width > maxW) {
+            var chunk = '';
+            for (var ci = 0; ci < w.length; ci++) {
+              if (chunk && x.measureText(chunk + w[ci]).width > maxW) { out.push(chunk); chunk = w[ci]; }
+              else chunk += w[ci];
+            }
+            line = chunk;
+          } else line = test;
+        } else { out.push(line); line = w; }
+      }
+      out.push(line);
+    }
+    return out;
+  }
+  /* Ask the browser itself where the text sits: build a hidden clone of the box
+     at its real size, read the line breaks and the first baseline, throw it away.
+     That keeps the PDF text on exactly the same lines as the screen, on any font. */
+  function measureTextBox(t) {
+    var host = document.getElementById('measbox');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'measbox';
+      host.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;visibility:hidden;pointer-events:none;';
+      document.body.appendChild(host);
+    }
+    var el = document.createElement('div');
+    el.className = 'tbox';
+    el.style.cssText = 'position:static;margin:0;width:' + t.w + 'px;font-size:' + (t.size || 26) + 'px;' +
+      'font-family:' + (t.font === 'serif' ? 'var(--serif)' : 'var(--ui)') + ';' +
+      'line-height:1.55;padding:2px 5px;border:1px solid transparent;box-sizing:border-box;' +
+      'direction:rtl;text-align:right;white-space:pre-wrap;word-break:break-word;min-height:0;min-width:0;';
+    var body = document.createElement('div');
+    body.className = 'body';
+    body.dir = 'rtl';
+    body.textContent = String(t.text || '');
+    el.appendChild(body);
+    host.appendChild(el);
+    var res = null;
+    try {
+      var boxTop = el.getBoundingClientRect().top;
+      var probe = document.createElement('span');
+      probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+      body.insertBefore(probe, body.firstChild);
+      var baseline = probe.getBoundingClientRect().bottom - boxTop;
+      body.removeChild(probe);
+      var lines = [];
+      var node = body.firstChild;
+      if (node && node.nodeType === 3) {
+        var text = node.textContent, cur = '', prevTop = null;
+        var r = document.createRange();
+        for (var i = 0; i < text.length; i++) {
+          r.setStart(node, i); r.setEnd(node, i + 1);
+          var rc = r.getBoundingClientRect();
+          if (prevTop === null) prevTop = rc.top;
+          if (Math.abs(rc.top - prevTop) > 0.6) {
+            lines.push({ text: cur, top: prevTop - boxTop });
+            cur = ''; prevTop = rc.top;
+          }
+          cur += text[i];
+        }
+        if (cur) lines.push({ text: cur, top: prevTop - boxTop });
+      }
+      if (lines.length) res = { lines: lines, baseline: baseline };
+    } catch (e) { res = null; }
+    host.removeChild(el);
+    return res;
+  }
+  /* one notebook page -> A4 sheet, laid out exactly like the print path */
+  function pdfDrawPage(p, s) {
+    var sz = pageSize(p);
+    var land = sz.w > sz.h;
+    var paper = { w: land ? A4.h : A4.w, h: land ? A4.w : A4.h };
+    var k, left, top;
+    if (p.mode === 'screen') {
+      k = Math.min(paper.w / sz.w, paper.h / sz.h);
+      var mL = Math.max(22, Math.round(sz.w * 0.095));
+      var mPm = Math.max(22, Math.round(paper.w * 0.095));
+      left = paper.w - mPm - (sz.w - mL) * k;
+      if (left < 0) left = 0;
+      top = 0;
+    } else { k = 1; left = 0; top = 0; }
+
+    var cv = document.createElement('canvas');
+    cv.width = Math.round(paper.w * s);
+    cv.height = Math.round(paper.h * s);
+    var x = cv.getContext('2d');
+    x.setTransform(s, 0, 0, s, 0, 0);
+    x.globalAlpha = 1;
+    x.globalCompositeOperation = 'source-over';
+    x.fillStyle = '#ffffff';
+    x.fillRect(0, 0, paper.w, paper.h);
+
+    var stepL = Math.max(22, Math.round(sz.h / 26));
+    var step = stepL * k, y0 = Math.round(stepL * 1.5) * k, i, gy, gx;
+    if (p.bg === 'grid') {
+      x.strokeStyle = '#dbe3ec';
+      x.lineWidth = Math.max(0.8, 1.1 * k);
+      for (gy = y0; gy < paper.h; gy += step) { x.beginPath(); x.moveTo(0, gy); x.lineTo(paper.w, gy); x.stroke(); }
+      for (gx = left + step; gx < paper.w; gx += step) { x.beginPath(); x.moveTo(gx, 0); x.lineTo(gx, paper.h); x.stroke(); }
+      for (gx = left; gx > 0; gx -= step) { x.beginPath(); x.moveTo(gx, 0); x.lineTo(gx, paper.h); x.stroke(); }
+    } else if (p.bg === 'ruled') {
+      x.strokeStyle = '#dbe3ec';
+      x.lineWidth = Math.max(0.8, 1.2 * k);
+      for (gy = y0; gy < paper.h; gy += step) { x.beginPath(); x.moveTo(0, gy); x.lineTo(paper.w, gy); x.stroke(); }
+      var mPr = Math.max(22, Math.round(paper.w * 0.095));
+      x.strokeStyle = '#f0b8b8';
+      x.beginPath(); x.moveTo(paper.w - mPr, 0); x.lineTo(paper.w - mPr, paper.h); x.stroke();
+    }
+
+    x.save();
+    x.translate(left, top);
+    x.scale(k, k);
+    for (i = 0; i < p.strokes.length; i++) drawStroke(x, p.strokes[i]);
+    x.restore();
+
+    for (i = 0; i < p.texts.length; i++) {
+      var t = p.texts[i];
+      var txt = String(t.text || '');
+      if (!txt) continue;
+      var fam = t.font === 'serif'
+        ? '"Noto Naskh Arabic","Traditional Arabic",Amiri,Georgia,serif'
+        : '"Noto Sans Arabic","Segoe UI",system-ui,-apple-system,Arial,sans-serif';
+      var fsz = (t.size || 26) * k;
+      x.save();
+      x.font = fsz + 'px ' + fam;
+      x.fillStyle = t.color || '#1f2937';
+      x.direction = 'rtl';
+      x.textAlign = 'right';
+      x.textBaseline = 'alphabetic';
+      var padX = 6 * k;
+      var bx = left + t.x * k, bw = t.w * k;
+      var meas = measureTextBox(t);
+      var lines, baseFirst, firstTop;
+      if (meas && meas.lines.length) {
+        lines = meas.lines;
+        baseFirst = meas.baseline;
+        firstTop = lines[0].top;
+      } else {
+        var plain = wrapForCanvas(x, txt, Math.max(8, bw - padX * 2));
+        var met = x.measureText('أبج');
+        var asc0 = met.fontBoundingBoxAscent || fsz * 0.82;
+        lines = plain.map(function (s2) { return { text: s2, top: 0 }; });
+        baseFirst = 3 * k + (1.55 * fsz - ((asc0 + (met.fontBoundingBoxDescent || fsz * 0.28))) ) / 2 + asc0;
+        firstTop = 0;
+      }
+      for (var li = 0; li < lines.length; li++) {
+        var lineTxt = lines[li].text.replace(/ +$/, '');
+        if (!lineTxt) continue;
+        var lineY = top + (t.y + baseFirst + (lines[li].top - firstTop)) * k;
+        x.fillText(lineTxt, bx + bw - padX, lineY);
+      }
+      x.restore();
+    }
+    return { canvas: cv, ptW: land ? A4PT.h : A4PT.w, ptH: land ? A4PT.w : A4PT.h };
+  }
+
+  function buildPdfBytes(pages) {
+    var enc = new TextEncoder();
+    var chunks = [], pos = 0, offsets = [0];
+    function put(u8) { chunks.push(u8); pos += u8.length; }
+    function putStr(s) { put(enc.encode(s)); }
+    function startObj(n) { offsets[n] = pos; putStr(n + ' 0 obj\n'); }
+    function endObj() { putStr('endobj\n'); }
+    var N = pages.length, total = 2 + N * 3;
+
+    putStr('%PDF-1.4\n');
+    putStr('%\u00E2\u00E3\u00CF\u00D3\n');
+    startObj(1); putStr('<< /Type /Catalog /Pages 2 0 R >>\n'); endObj();
+    var kids = [];
+    for (var i = 0; i < N; i++) kids.push((3 + i * 3) + ' 0 R');
+    startObj(2); putStr('<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + N + ' >>\n'); endObj();
+
+    for (var j = 0; j < N; j++) {
+      var pg = pages[j], po = 3 + j * 3, io = po + 1, co = po + 2;
+      startObj(po);
+      putStr('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pg.ptW.toFixed(3) + ' ' + pg.ptH.toFixed(3) +
+        '] /Resources << /XObject << /Im0 ' + io + ' 0 R >> >> /Contents ' + co + ' 0 R >>\n');
+      endObj();
+      startObj(io);
+      putStr('<< /Type /XObject /Subtype /Image /Width ' + pg.w + ' /Height ' + pg.h +
+        ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + pg.jpeg.length + ' >>\nstream\n');
+      put(pg.jpeg);
+      putStr('\nendstream\n');
+      endObj();
+      var content = 'q\n' + pg.ptW.toFixed(3) + ' 0 0 ' + pg.ptH.toFixed(3) + ' 0 0 cm\n/Im0 Do\nQ\n';
+      startObj(co);
+      putStr('<< /Length ' + content.length + ' >>\nstream\n' + content + 'endstream\n');
+      endObj();
+    }
+
+    var xref = pos;
+    var head = 'xref\n0 ' + (total + 1) + '\n0000000000 65535 f \n';
+    for (var k2 = 1; k2 <= total; k2++) head += ('0000000000' + offsets[k2]).slice(-10) + ' 00000 n \n';
+    putStr(head);
+    putStr('trailer\n<< /Size ' + (total + 1) + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n');
+
+    var out = new Uint8Array(pos), at = 0;
+    for (var c = 0; c < chunks.length; c++) { out.set(chunks[c], at); at += chunks[c].length; }
+    return out;
+  }
+
+  function pdfProg(show, done, total) {
+    var el = document.getElementById('pdfprog');
+    if (!el) return;
+    el.classList.toggle('show', !!show);
+    if (show) {
+      document.getElementById('pdfprogTxt').textContent = total
+        ? 'جاري تجهيز الـ PDF… ' + done + ' / ' + total
+        : 'جاري تجهيز الـ PDF…';
+      document.getElementById('pdfprogBar').style.width = total ? Math.round(done / total * 100) + '%' : '0%';
+    }
+  }
+  function pdfDoneBar(show) {
+    var el = document.getElementById('pdfdone');
+    if (el) el.classList.toggle('show', !!show);
+  }
+  function downloadPdf() {
+    if (!pdfUrl) return;
+    var a = document.createElement('a');
+    a.href = pdfUrl;
+    a.download = pdfName || 'notebook.pdf';
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); }, 2000);
+  }
+  function openPdf() {
+    if (!pdfUrl) return null;
+    var w = null;
+    try { w = window.open(pdfUrl, '_blank'); } catch (e) { w = null; }
+    return w;
+  }
+  function exportPdf() {
+    if (pdfBusy) return;
+    if (!state.pages.length) return;
+    if (state.sel) { state.sel = null; showPage(); }
+    pdfBusy = true;
+    pdfDoneBar(false);
+    pdfProg(true, 0, state.pages.length);
+    var s = 2.2, pages = [], i = 0, N = state.pages.length;
+    function step() {
+      if (i >= N) {
+        var bytes;
+        try { bytes = buildPdfBytes(pages); } catch (e) { fail(); return; }
+        if (pdfUrl) { try { URL.revokeObjectURL(pdfUrl); } catch (e) {} }
+        pdfUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        var d = new Date();
+        /* اسم لاتيني: كروم بيرمي أي اسم فيه عربي ويسمّي الملف «download» من غير امتداد */
+        pdfName = 'dafetr-el-ketaba-' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + '.pdf';
+        pdfProg(false);
+        pdfBusy = false;
+        pdfDoneBar(true);
+        if (!openPdf()) downloadPdf();
+        return;
+      }
+      pdfProg(true, i, N);
+      var out;
+      try { out = pdfDrawPage(state.pages[i], s); } catch (e) { fail(); return; }
+      var cv = out.canvas, ptW = out.ptW, ptH = out.ptH;
+      canvasToJpeg(cv, 0.9).then(function (blob) {
+        return blobBytes(blob).then(function (u8) {
+          pages.push({ jpeg: u8, w: cv.width, h: cv.height, ptW: ptW, ptH: ptH });
+          cv.width = 0; cv.height = 0;
+          i++;
+          pdfProg(true, i, N);
+          return nextTick().then(step);
+        });
+      }).catch(fail);
+    }
+    function fail() {
+      pdfProg(false);
+      pdfBusy = false;
+      toast('مش قادر أجهز الـ PDF');
+    }
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(step).catch(step);
+    } else step();
+  }
+
   /* ---------- gestures: pinch zoom + pan ---------- */
   function touchPts() {
     var a = [];
@@ -1906,6 +2240,12 @@ body.barhidden #showBar{display:inline-flex}
     document.getElementById('mCancel').addEventListener('click', closeModal);
     modal.addEventListener('click', function (e) { if (e.target === modal) closeModal(); });
     document.getElementById('pdf').addEventListener('click', printPdf);
+  document.getElementById('dl').addEventListener('click', exportPdf);
+  document.getElementById('pdfOpen').addEventListener('click', function () {
+    if (!openPdf()) downloadPdf();
+  });
+  document.getElementById('pdfSave').addEventListener('click', downloadPdf);
+  document.getElementById('pdfDoneX').addEventListener('click', function () { pdfDoneBar(false); });
     document.getElementById('fs').addEventListener('click', function () {
       if (document.fullscreenElement) { document.exitFullscreen(); }
       else if (document.documentElement.requestFullscreen) { document.documentElement.requestFullscreen().catch(function () {}); }
@@ -1996,7 +2336,7 @@ body.barhidden #showBar{display:inline-flex}
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(function () { fit(); }).catch(function () {});
   }
-  window.__app = { state: state, els: els, printPdf: printPdf, addPage: addPage, clearPage: clearPage,
+  window.__app = { exportPdf: exportPdf, pdfDrawPage: pdfDrawPage, buildPdfBytes: buildPdfBytes, state: state, els: els, printPdf: printPdf, addPage: addPage, clearPage: clearPage,
     view: view, fit: fit, resetView: resetView, setZoom: setZoom, setPanel: setPanel, rebuild: rebuild,
     setOrient: setOrient, pageSize: pageSize, fitZ: function () { return fitZ; },
     setBar: setBar, flipPage: flipPage, go: go, setTool: setTool, toast: toast,
